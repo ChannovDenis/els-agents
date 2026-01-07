@@ -1,0 +1,8 @@
+bot_token_env: TELEGRAM_BOT_TOKEN
+mcp_server_url: "http://mcp-server:3000/sse"
+
+commands:
+  meeting: "/meeting"
+  my: "/my"
+  recorder: "/rec"
+  done: "/done"

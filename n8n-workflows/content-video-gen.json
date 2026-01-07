@@ -1,0 +1,155 @@
+{
+    "name": "Content Video Generation",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "content-video-gen",
+                "options": {}
+            },
+            "name": "Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                250,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM",
+                "authentication": "headerAuth",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "xi-api-key",
+                            "value": "={{$env[\"ELEVENLABS_API_KEY\"]}}"
+                        },
+                        {
+                            "name": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ {\"text\": $json.body.script, \"model_id\": \"eleven_monolingual_v1\"} }}",
+                "options": {}
+            },
+            "name": "ElevenLabs TTS",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                450,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "http://neo4j:7474/db/neo4j/tx/commit",
+                "authentication": "genericCredentialType",
+                "genericAuthType": "httpBasicAuth",
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ {\"statements\": [{\"statement\": \"MATCH (c:ContentDraft {id: '\" + $node[\"Webhook\"].json.body.draft_id + \"'}) SET c.status = 'audio_ready', c.audio_generated = true RETURN c\"}]} }}",
+                "options": {}
+            },
+            "name": "Update Neo4j Audio",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                650,
+                300
+            ],
+            "credentials": {
+                "httpBasicAuth": {
+                    "id": "neo4j_auth",
+                    "name": "Neo4j Auth"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://api.telegram.org/bot{{$env[\"TELEGRAM_BOT_TOKEN\"]}}/sendMessage",
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ {\"chat_id\": $node[\"Webhook\"].json.body.chat_id, \"text\": \"🎧 Аудио сгенерировано!\\nВидео-генерация в процессе (Mock)...\"} }}",
+                "options": {}
+            },
+            "name": "Notify Progress",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                850,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://api.telegram.org/bot{{$env[\"TELEGRAM_BOT_TOKEN\"]}}/sendMessage",
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ {\"chat_id\": $node[\"Webhook\"].json.body.chat_id, \"text\": \"🎥 Видео готово! (Mock Link)\\nhttps://example.com/video_\" + $node[\"Webhook\"].json.body.draft_id + \".mp4\"} }}",
+                "options": {}
+            },
+            "name": "Notify Final",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                1050,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Webhook": {
+            "main": [
+                [
+                    {
+                        "node": "ElevenLabs TTS",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "ElevenLabs TTS": {
+            "main": [
+                [
+                    {
+                        "node": "Update Neo4j Audio",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Update Neo4j Audio": {
+            "main": [
+                [
+                    {
+                        "node": "Notify Progress",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Notify Progress": {
+            "main": [
+                [
+                    {
+                        "node": "Notify Final",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

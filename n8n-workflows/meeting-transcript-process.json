@@ -1,0 +1,178 @@
+{
+  "name": "Meeting Transcript Processing",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "transcript",
+        "options": {}
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        250,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://neo4j:7474/db/neo4j/tx/commit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\"statements\": [{\"statement\": \"MATCH (m:Meeting {id: '\" + $json.body.meeting_id + \"'}) RETURN m\"}]} }}",
+        "options": {}
+      },
+      "name": "Get Meeting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        450,
+        300
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "neo4j_auth",
+          "name": "Neo4j Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "headerAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+               "name": "content-type",
+               "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\"model\": \"claude-3-opus-20240229\", \"max_tokens\": 4096, \"system\": \"You are an expert meeting analyst. Your goal is to extract structured actionable information from the meeting transcript.\\n\\nOutput Requirements:\\n1. SUMMARY: A concise paragraph (2-3 sentences) capturing the core essence of the meeting.\\n2. DECISIONS: A markdown list of explicit decisions made.\\n3. ACTION ITEMS: A markdown list of tasks in format `- [ ] Task description | @assignee | Due: date/ASAP`\\n4. OPEN QUESTIONS: Topics that were discussed but not resolved.\\n\\nFormat your response as a valid JSON object matching this schema:\\n{\\n  \\\"summary\\\": \\\"string\\\",\\n  \\\"decisions\\\": [\\\"string\\\"],\\n  \\\"action_items\\\": [{\\\"text\\\": \\\"string\\\", \\\"assignee\\\": \\\"string\\\", \\\"due_date\\\": \\\"string\\\"}],\\n  \\\"questions\\\": [\\\"string\\\"]\\n}\", \"messages\": [{\"role\": \"user\", \"content\": \"TRANSCRIPT:\\n\" + $node[\"Webhook\"].json.body.transcript}]} }}",
+        "options": {}
+      },
+      "name": "Claude Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        650,
+        300
+      ],
+      "credentials": {
+        "headerAuth": {
+          "id": "anthropic_api_key",
+          "name": "Anthropic API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://neo4j:7474/db/neo4j/tx/commit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\"statements\": [{\"statement\": \"MATCH (m:Meeting {id: '\" + $node[\"Webhook\"].json.body.meeting_id + \"'}) SET m.summary = '\" + $json.content[0].text.replace(/['\"]/g, \"\") + \"', m.status = 'processed' RETURN m\"}]} }}",
+        "options": {}
+      },
+      "name": "Update Meeting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        850,
+        300
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "neo4j_auth",
+          "name": "Neo4j Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{{$env[\"TELEGRAM_BOT_TOKEN\"]}}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\"chat_id\": $node[\"Get Meeting\"].json.body.results[0].data[0].row[0].telegram_chat_id, \"text\": \"✅ Встреча обработана!\\n\\n\" + $json.content[0].text} }}",
+        "options": {}
+      },
+      "name": "Notify Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1050,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get Meeting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Meeting": {
+      "main": [
+        [
+          {
+            "node": "Claude Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Analysis": {
+      "main": [
+        [
+          {
+            "node": "Update Meeting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Meeting": {
+      "main": [
+        [
+          {
+            "node": "Notify Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
